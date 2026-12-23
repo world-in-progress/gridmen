@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import TopologyLayer from '../src/views/mapView/topology/TopologyLayer'
+import { withEditLoading } from '../src/template/patch/editLoading'
+
 import PatchCore, { type PatchCellChange } from '../src/core/grid/patchCore'
 import type Dispatcher from '../src/core/message/dispatcher'
 import BoundingBox2D from '../src/core/util/boundingBox2D'
@@ -11,9 +14,10 @@ function fixture(responses: Record<string, unknown> = {}) {
     const dispatcher = {
         syncApiBaseUrl(callback: () => void) { callback() },
         actor: {
-            send(type: string, _data: unknown, callback?: (error: null, result: unknown) => void) {
+            send(type: string, _data: unknown, callback?: (error: Error | null, result: unknown) => void) {
                 calls.push(type)
-                callback?.(null, responses[type])
+                const result = responses[type]
+                callback?.(result instanceof Error ? result : null, result)
             },
         },
         remove() {},
@@ -182,4 +186,43 @@ test('mark, restore, subdivide and merge retain worker and callback behavior', (
         { removed: [], upserted: [0] },
         { removed: [], upserted: [0] },
     ])
+})
+
+test('patch editor releases loading after subdividing the last two cells, empty selection and worker failure', async () => {
+    const { core, calls } = fixture({ mergeCells: new Error('merge failed'), subdivideCells: cells([8, 9, 12, 13, 10, 11, 14, 15], 2) })
+    core.updateMultiCellRenderInfo(cells([0, 1, 2, 3]))
+    let selection = [2, 3]
+    const layer = Object.assign(Object.create(TopologyLayer.prototype), {
+        _patchCore: core,
+        _startCallback() {},
+        _endCallback() {},
+        executeClearSelection: () => selection,
+        _hit: (ids: number[]) => { selection = ids },
+    }) as TopologyLayer
+    const events: string[] = []
+    const loading = { on() { events.push('on') }, off() { events.push('off') } }
+    const subdivide = () => withEditLoading(loading, () => layer.executeSubdivideCells())
+    await subdivide()
+    assert.deepEqual(selection, [2, 3, 4, 5, 6, 7, 8, 9])
+    assert.equal(core.cellNum, 10)
+    selection = []
+    await subdivide()
+    assert.deepEqual(calls, ['subdivideCells'])
+    selection = [0]
+    await assert.rejects(withEditLoading(loading, () => layer.executeMergeCells()), /merge failed/)
+    assert.deepEqual(events, ['on', 'off', 'on', 'off', 'on', 'off'])
+})
+
+test('failed subdivision keeps the original cells available and closes loading', async () => {
+    const { core } = fixture({ subdivideCells: new Error('subdivision failed') })
+    core.updateMultiCellRenderInfo(cells([0, 1]))
+    let visible = false
+    const loading = { on() { visible = true }, off() { visible = false } }
+    await assert.rejects(withEditLoading(loading, () => {
+        assert.equal(visible, true)
+        return core.subdivideCells(cells([0, 1]), undefined, [0, 1])
+    }), /subdivision failed/)
+    assert.equal(visible, false)
+    assert.equal(core.cellNum, 2)
+    assert.equal(core.getStorageId(1, 1), 1)
 })

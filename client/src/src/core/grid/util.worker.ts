@@ -18,16 +18,24 @@ export async function subdivideCells(
     gridInfo: { levels: Uint8Array, globalIds: Uint32Array, nodeInfo: string, lockId: string },
     callback: Callback<MultiCellBaseInfo>
 ) {
-    const renderInfo = await api.patch.subdivideCells(gridInfo, gridInfo.nodeInfo, gridInfo.lockId)
-    callback(null, renderInfo)
+    try {
+        const renderInfo = await api.patch.subdivideCells(gridInfo, gridInfo.nodeInfo, gridInfo.lockId)
+        callback(null, renderInfo)
+    } catch (cause) {
+        callback(new Error(cause instanceof Error ? cause.message : String(cause)))
+    }
 }
 
 export async function mergeCells(
     gridInfo: { levels: Uint8Array, globalIds: Uint32Array, nodeInfo: string, lockId: string },
     callback: Callback<MultiCellBaseInfo>
 ) {
-    const renderInfo = await api.patch.mergeCells(gridInfo, gridInfo.nodeInfo, gridInfo.lockId)
-    callback(null, renderInfo)
+    try {
+        const renderInfo = await api.patch.mergeCells(gridInfo, gridInfo.nodeInfo, gridInfo.lockId)
+        callback(null, renderInfo)
+    } catch (cause) {
+        callback(new Error(cause instanceof Error ? cause.message : String(cause)))
+    }
 }
 
 export async function deleteCells(
@@ -61,16 +69,20 @@ export async function getCellInfoByVectorNode(
     pickInfo: { nodeInfo: string, lockId: string, vectorNodeInfo: string, vectorNodeLockId: string | null },
     callback: Callback<Pick<MultiCellBaseInfo, 'levels' | 'globalIds'>>
 ) {
-    const result = await api.patch.pickByVectorNode(
-        pickInfo.nodeInfo,
-        pickInfo.lockId,
-        pickInfo.vectorNodeInfo,
-        pickInfo.vectorNodeLockId
-    )
-    callback(null, {
-        levels: result.levels,
-        globalIds: result.globalIds
-    })
+    try {
+        const result = await api.patch.pickByVectorNode(
+            pickInfo.nodeInfo,
+            pickInfo.lockId,
+            pickInfo.vectorNodeInfo,
+            pickInfo.vectorNodeLockId
+        )
+        callback(null, {
+            levels: result.levels,
+            globalIds: result.globalIds
+        })
+    } catch (cause) {
+        callback(new Error(cause instanceof Error ? cause.message : String(cause)))
+    }
 }
 
 export async function getPatchInfo(

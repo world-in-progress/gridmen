@@ -51,21 +51,12 @@ interface TreeRendererProps {
 }
 
 function CreationBar({ resourceTree, onCreated, onCancel }: { resourceTree: ResourceTree, onCreated?: () => void, onCancel?: () => void }) {
-    const [localOpen, setLocalOpen] = useState(false)
+    const [localOpen, setLocalOpen] = useState(true)
     const [localValue, setLocalValue] = useState("")
     const [localNewResourceName, setLocalNewResourceName] = useState<string>('')
     const newResourceInputRefLocal = useRef<HTMLInputElement>(null)
 
     const { setSelectedNodeKey } = useSelectedNodeStore()
-
-    const handleLocalPopoverOpenChange = (isOpen: boolean) => {
-        setLocalOpen(isOpen)
-        if (!isOpen && localNewResourceName && newResourceInputRefLocal.current) {
-            setTimeout(() => {
-                newResourceInputRefLocal.current?.focus()
-            }, 0)
-        }
-    }
 
     const handleLocalCreate = async () => {
         if (localNewResourceName.trim() === '') {
@@ -115,7 +106,11 @@ function CreationBar({ resourceTree, onCreated, onCancel }: { resourceTree: Reso
     }
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+        // Some IMEs report keyCode 229 when confirming text after compositionend.
+        if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+
         if (e.key === 'Enter') {
+            e.preventDefault()
             handleLocalCreate()
         } else if (e.key === 'Escape') {
             onCancel && onCancel()
@@ -124,7 +119,7 @@ function CreationBar({ resourceTree, onCreated, onCancel }: { resourceTree: Reso
 
     return (
         <div className={cn('flex items-center py-0.5 gap-0.5 text-sm w-full select-none')}>
-            <Popover open={localOpen} onOpenChange={(isOpen) => handleLocalPopoverOpenChange(isOpen)}>
+            <Popover open={localOpen} onOpenChange={setLocalOpen}>
                 <PopoverTrigger asChild>
                     <Button
                         variant="outline"
@@ -141,7 +136,12 @@ function CreationBar({ resourceTree, onCreated, onCancel }: { resourceTree: Reso
                         })()}
                     </Button>
                 </PopoverTrigger>
-                <PopoverContent className="w-36 p-0">
+                <PopoverContent
+                    className="w-36 p-0"
+                    onCloseAutoFocus={(event) => {
+                        if (document.activeElement === newResourceInputRefLocal.current) event.preventDefault()
+                    }}
+                >
                     <Command>
                         <CommandInput placeholder="Search" className="h-6" />
                         <CommandList>
@@ -156,6 +156,7 @@ function CreationBar({ resourceTree, onCreated, onCancel }: { resourceTree: Reso
                                             onSelect={(currentValue) => {
                                                 setLocalValue(currentValue === localValue ? "" : currentValue)
                                                 setLocalOpen(false)
+                                                newResourceInputRefLocal.current?.focus()
                                             }}
                                             className='cursor-pointer'
                                         >
@@ -182,7 +183,6 @@ function CreationBar({ resourceTree, onCreated, onCancel }: { resourceTree: Reso
                     onCancel && onCancel()
                 }}
                 className="h-6 text-sm rounded-xs bg-[#3C3C3C] border-gray-600"
-                autoFocus
             />
         </div>
     )

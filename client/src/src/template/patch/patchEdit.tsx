@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import store from '@/store/store'
+import { withEditLoading } from './editLoading'
 import {
     AlertDialog,
     AlertDialogTitle,
@@ -127,7 +128,7 @@ const topologyOperations = [
         hoverColor: 'hover:bg-orange-600',
         shortcut: '[ Ctrl+R ]',
     },
-]
+] as const
 
 const createInitialPageContext = (): PageContext => ({
     patch: null,
@@ -460,27 +461,29 @@ export default function PatchEdit({ node, context }: PatchEditProps) {
         pageContext.current.topologyLayer!.executeClearSelection()
     }, [])
 
-    const handleConfirmTopologyAction = useCallback(() => {
-        switch (activeTopologyOperation) {
-            case 'subdivide':
-                store.get<{ on: () => void; off: () => void }>('isLoading')!.on()
-                pageContext.current.topologyLayer!.executeSubdivideCells()
-                break
-            case 'merge':
-                store.get<{ on: () => void; off: () => void }>('isLoading')!.on()
-                pageContext.current.topologyLayer!.executeMergeCells()
-                break
-            case 'delete':
-                pageContext.current.topologyLayer!.executeDeleteCells()
-                break
-            case 'recover':
-                pageContext.current.topologyLayer!.executeRecoverCells()
-                break
-            default:
-                console.warn('No active topology operation to confirm.')
+    const topologyPending = useRef(false)
+    const runTopologyOperation = useCallback((operation: TopologyOperationType) => {
+        const layer = pageContext.current.topologyLayer
+        if (!layer || topologyPending.current) return
+        if (operation === 'subdivide' || operation === 'merge') {
+            const loading = store.get<{ on(): void; off(): void }>('isLoading')!
+            topologyPending.current = true
+            void withEditLoading(loading, () => operation === 'subdivide'
+                ? layer.executeSubdivideCells()
+                : layer.executeMergeCells()
+            ).catch(cause => toast.error(errorMessage(cause)))
+                .finally(() => { topologyPending.current = false })
+        } else if (operation === 'delete') {
+            layer.executeDeleteCells()
+        } else if (operation === 'recover') {
+            layer.executeRecoverCells()
         }
+    }, [])
+
+    const handleConfirmTopologyAction = useCallback(() => {
+        runTopologyOperation(activeTopologyOperation)
         setActiveTopologyOperation(null)
-    }, [activeTopologyOperation])
+    }, [activeTopologyOperation, runTopologyOperation])
 
     const handleSelectAllClick = () => {
         if (highSpeedMode) {
@@ -582,44 +585,23 @@ export default function PatchEdit({ node, context }: PatchEditProps) {
             return
         }
 
+        const resource = pageContext.current.featuePickResource
+        const layer = pageContext.current.topologyLayer
+        if (resource.kind !== 'vector') return
         try {
-            store.get<{ on: () => void; off: () => void }>('isLoading')!.on()
-
-            if (pageContext.current.featuePickResource.kind === 'vector') {
-                const vectorLockId = pageContext.current.featuePickResource.lockId ?? pageContext.current.vectorLockId
-                pageContext.current.topologyLayer!.executePickCellsByVectorNode(pageContext.current.featuePickResource.nodeInfo, vectorLockId, pickingTab)
-                return
-            }
+            const vectorLockId = resource.lockId ?? pageContext.current.vectorLockId
+            const loading = store.get<{ on(): void; off(): void }>('isLoading')!
+            await withEditLoading(loading, () => layer.executePickCellsByVectorNode(resource.nodeInfo, vectorLockId, pickingTab))
         } catch (error) {
             console.error('Error executing feature pick:', error)
             toast.error('Failed to execute feature pick')
         }
     }, [pickingTab])
 
-    const onTopologyOperationClick = (operationType: string) => {
-        if (highSpeedMode && operationType !== null) {
-            switch (operationType) {
-                case 'subdivide':
-                    store.get<{ on: () => void; off: () => void }>('isLoading')!.on()
-                    pageContext.current.topologyLayer!.executeSubdivideCells()
-                    break
-                case 'merge':
-                    store.get<{ on: () => void; off: () => void }>('isLoading')!.on()
-                    pageContext.current.topologyLayer!.executeMergeCells()
-                    break
-                case 'delete':
-                    pageContext.current.topologyLayer!.executeDeleteCells()
-                    break
-                case 'recover':
-                    pageContext.current.topologyLayer!.executeRecoverCells()
-                    break
-                default:
-                    console.warn('Unknown topology operation type:', operationType)
-            }
-        } else {
-            setActiveTopologyOperation(operationType as TopologyOperationType)
-        }
-    }
+    const onTopologyOperationClick = useCallback((operation: TopologyOperationType) => {
+        if (highSpeedMode) runTopologyOperation(operation)
+        else setActiveTopologyOperation(operation)
+    }, [highSpeedMode, runTopologyOperation])
 
     useEffect(() => {
         const handleKeyDown = (event: KeyboardEvent) => {
@@ -662,37 +644,19 @@ export default function PatchEdit({ node, context }: PatchEditProps) {
                 }
                 if (key === 's') {
                     event.preventDefault()
-                    if (highSpeedMode) {
-                        store.get<{ on: () => void; off: () => void }>('isLoading')!.on()
-                        pageContext.current.topologyLayer!.executeSubdivideCells()
-                    } else {
-                        setActiveTopologyOperation('subdivide')
-                    }
+                    onTopologyOperationClick('subdivide')
                 }
                 if (key === 'm') {
                     event.preventDefault()
-                    if (highSpeedMode) {
-                        store.get<{ on: () => void; off: () => void }>('isLoading')!.on()
-                        pageContext.current.topologyLayer!.executeMergeCells()
-                    } else {
-                        setActiveTopologyOperation('merge')
-                    }
+                    onTopologyOperationClick('merge')
                 }
                 if (key === 'd') {
                     event.preventDefault()
-                    if (highSpeedMode) {
-                        pageContext.current.topologyLayer!.executeDeleteCells()
-                    } else {
-                        setActiveTopologyOperation('delete')
-                    }
+                    onTopologyOperationClick('delete')
                 }
                 if (key === 'r') {
                     event.preventDefault()
-                    if (highSpeedMode) {
-                        pageContext.current.topologyLayer!.executeRecoverCells()
-                    } else {
-                        setActiveTopologyOperation('recover')
-                    }
+                    onTopologyOperationClick('recover')
                 }
             }
         }
@@ -708,6 +672,7 @@ export default function PatchEdit({ node, context }: PatchEditProps) {
         handleConfirmSelectAll,
         setPatchSelectMode,
         highSpeedMode,
+        onTopologyOperationClick,
         displayReady
     ])
 
@@ -716,10 +681,6 @@ export default function PatchEdit({ node, context }: PatchEditProps) {
             setPatchSelectMode(mode)
         })
     }, [setPatchSelectMode])
-
-    const toggleCheckSwitch = () => {
-        setPatchCheckMode(!pageContext.current.isChecking)
-    }
 
     const toggleShowDeletedGridSwitch = () => {
         const newShowDeletedState = !showDeletedGrid
@@ -781,18 +742,17 @@ export default function PatchEdit({ node, context }: PatchEditProps) {
 
                         <div className='space-y-2'>
                             <div className='flex flex-row items-center justify-between gap-2'>
-                                <div
+                                <label
                                     className='bg-sky-500 hover:bg-sky-600 h-8 p-2 text-white cursor-pointer rounded-sm flex items-center px-4'
-                                    onClick={toggleCheckSwitch}
                                 >
                                     <span>Check</span>
                                     <Separator orientation='vertical' className='h-4 mx-2' />
                                     <Switch
                                         className='data-[state=checked]:bg-amber-300 data-[state=unchecked]:bg-gray-300 cursor-pointer'
                                         checked={checkSwitchOn}
-                                        onCheckedChange={toggleCheckSwitch}
+                                        onCheckedChange={setPatchCheckMode}
                                     />
-                                </div>
+                                </label>
 
                                 <Button
                                     className='bg-green-500 hover:bg-green-600 h-8 text-white cursor-pointer rounded-sm flex'

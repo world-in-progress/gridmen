@@ -661,9 +661,13 @@ export default class TopologyLayer implements NHCustomLayerInterface {
         this.startCallback()
         this.patchCore.getCellInfoByFeature(path, (ids: number[]) => { this._hit(ids, addMode); this.endCallback() })
     }
-    executePickCellsByVectorNode(node: string, lock: string | null, addMode = true): void {
+    async executePickCellsByVectorNode(node: string, lock: string | null, addMode = true): Promise<void> {
         this.startCallback()
-        this.patchCore.getCellInfoByVectorNode(node, lock, (ids: number[]) => { this._hit(ids, addMode); this.endCallback() })
+        try {
+            await this.patchCore.getCellInfoByVectorNode(node, lock, (ids: number[]) => { this._hit(ids, addMode) })
+        } finally {
+            this.endCallback()
+        }
     }
     deleteCellsLocally(ids: number[]): void {
         if (!ids.length) return
@@ -682,25 +686,33 @@ export default class TopologyLayer implements NHCustomLayerInterface {
     }
     executeDeleteCells(): void { this.deleteCells(this.executeClearSelection().filter(id => !this.patchCore.isDeleted(id))) }
     executeRecoverCells(): void { this.restoreCells(this.executeClearSelection().filter(id => this.patchCore.isDeleted(id))) }
-    executeSubdivideCells(): void {
+    async executeSubdivideCells(): Promise<void> {
         const ids = this.executeClearSelection().filter(id => !this.patchCore.isDeleted(id) && this.patchCore.getInfoByStorageId(id)[0] < this.patchCore.maxLevel)
         if (!ids.length) return
         const info = { levels: Uint8Array.from(ids, id => this.patchCore.getInfoByStorageId(id)[0]), globalIds: Uint32Array.from(ids, id => this.patchCore.getInfoByStorageId(id)[1]) }
         this.startCallback()
-        this.patchCore.deleteCellsLocally(ids, () => {
-            this.patchCore.subdivideCells(info, (renderInfo: MultiRenderInfo) => { this._hit(Array.from(renderInfo[1], (_, i) => renderInfo[0] + i)); this.endCallback() })
-        })
+        try {
+            await this.patchCore.subdivideCells(info, (renderInfo: MultiRenderInfo) => {
+                this._hit(Array.from(renderInfo[1], (_, i) => renderInfo[0] + i))
+            }, ids)
+        } finally {
+            this.endCallback()
+        }
     }
-    executeMergeCells(): void {
+    async executeMergeCells(): Promise<void> {
         const ids = this.executeClearSelection().filter(id => !this.patchCore.isDeleted(id))
         if (!ids.length) return
         this.startCallback()
-        this.patchCore.mergeCells(ids, (info: { childStorageIds: number[]; parentInfo: MultiCellBaseInfo }) => {
-            if (!info.parentInfo.levels.length) { this._hit(ids); this.endCallback(); return }
-            this.patchCore.deleteCellsLocally(info.childStorageIds, () => {
-                this.patchCore.updateMultiCellRenderInfo(info.parentInfo, (renderInfo: MultiRenderInfo) => { this._hit(Array.from(renderInfo[1], (_, i) => renderInfo[0] + i)); this.endCallback() })
+        try {
+            await this.patchCore.mergeCells(ids, (info: { childStorageIds: number[]; parentInfo: MultiCellBaseInfo }) => {
+                if (!info.parentInfo.levels.length) { this._hit(ids); return }
+                this.patchCore.deleteCellsLocally(info.childStorageIds, () => {
+                    this.patchCore.updateMultiCellRenderInfo(info.parentInfo, (renderInfo: MultiRenderInfo) => { this._hit(Array.from(renderInfo[1], (_, i) => renderInfo[0] + i)) })
+                })
             })
-        })
+        } finally {
+            this.endCallback()
+        }
     }
     private async _runBenchmarkPick(trialIndex: number): Promise<BenchmarkEditOperationResult> {
         const target = this._findBenchmarkStorageId(trialIndex, storageId => !this.patchCore.isDeleted(storageId))
@@ -834,7 +846,7 @@ export default class TopologyLayer implements NHCustomLayerInterface {
     }
 
     private _benchmarkSubdivideCells(subdivideInfos: { levels: Uint8Array, globalIds: Uint32Array }): Promise<number[]> {
-        return new Promise(resolve => {
+        return new Promise((resolve, reject) => {
             this.patchCore.subdivideCells(subdivideInfos, (renderInfos: [number, Uint8Array, Float32Array, Float32Array, Uint8Array]) => {
                 const [fromStorageId, levels] = renderInfos
                 const storageIds = Array.from(
@@ -843,7 +855,7 @@ export default class TopologyLayer implements NHCustomLayerInterface {
                 )
                 this._hit(storageIds)
                 resolve(storageIds)
-            })
+            }).catch(reject)
         })
     }
 
@@ -868,7 +880,7 @@ export default class TopologyLayer implements NHCustomLayerInterface {
                         resolve(storageIds)
                     })
                 })
-            })
+            }).catch(reject)
         })
     }
 

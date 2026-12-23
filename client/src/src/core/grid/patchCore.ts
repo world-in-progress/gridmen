@@ -104,6 +104,20 @@ export default class PatchCore {
         })
     }
 
+    private runEditTask<T>(type: string, data: unknown, apply: (result: T) => void): Promise<void> {
+        return new Promise((resolve, reject) => {
+            this.sendWorkerApiTask<T>(type, data, (error, result) => {
+                if (error) return reject(error)
+                try {
+                    apply(result)
+                    resolve()
+                } catch (cause) {
+                    reject(cause)
+                }
+            })
+        })
+    }
+
     init(callback?: PatchCellRenderCallback): void {
         // Get src EPSG code (number type)
         const srcEPSG: number = parseInt(this.srcCRS.split(':')[1])
@@ -228,15 +242,16 @@ export default class PatchCore {
      * Info stored in cache (indexed by storageIds) of the subdividable cells is replaced because of the previous delete operation,
      * use storageIds to get info of subdividable cells is incorrect.
      */
-    subdivideCells(subdivideInfos: { levels: Uint8Array, globalIds: Uint32Array }, callback?: PatchCellRenderCallback): void {
+    subdivideCells(subdivideInfos: { levels: Uint8Array, globalIds: Uint32Array }, callback?: PatchCellRenderCallback, parentIds: number[] = []): Promise<void> {
         // Dispatch a worker to subdivide the cells
-        this.sendWorkerApiTask('subdivideCells', { ...subdivideInfos, nodeInfo: this.nodeInfo, lockId: this._lockId }, (_, baseInfo: MultiCellBaseInfo) => {
+        return this.runEditTask('subdivideCells', { ...subdivideInfos, nodeInfo: this.nodeInfo, lockId: this._lockId }, (baseInfo: MultiCellBaseInfo) => {
             baseInfo.deleted = new Uint8Array(baseInfo.levels.length).fill(UNDELETED_FLAG)
+            if (parentIds.length) this.deleteCellsLocally(parentIds)
             this.updateMultiCellRenderInfo(baseInfo, callback)
         })
     }
 
-    mergeCells(mergeableStorageIds: number[], callback?: (info: { childStorageIds: number[]; parentInfo: MultiCellBaseInfo }) => void): void {
+    mergeCells(mergeableStorageIds: number[], callback?: (info: { childStorageIds: number[]; parentInfo: MultiCellBaseInfo }) => void): Promise<void> {
         const levels = new Uint8Array(mergeableStorageIds.length)
         const globalIds = new Uint32Array(mergeableStorageIds.length)
         for (let i = 0; i < mergeableStorageIds.length; i++) {
@@ -246,7 +261,7 @@ export default class PatchCore {
             globalIds[i] = globalId
         }
         // Merge provided cells
-        this.sendWorkerApiTask('mergeCells', { levels, globalIds, nodeInfo: this.nodeInfo, lockId: this._lockId }, (_, parentInfo: MultiCellBaseInfo) => {
+        return this.runEditTask('mergeCells', { levels, globalIds, nodeInfo: this.nodeInfo, lockId: this._lockId }, (parentInfo: MultiCellBaseInfo) => {
             // Get storageIds of all child cells
             const childStorageIds: number[] = []
             const parentNum = parentInfo.levels.length
@@ -279,7 +294,7 @@ export default class PatchCore {
     }
 
     getCellInfoByVectorNode(vectorNodeInfo: string, vectorNodeLockId: string | null, callback?: (storageIds: number[]) => void) {
-        this.sendWorkerApiTask('getCellInfoByVectorNode', { nodeInfo: this.nodeInfo, lockId: this._lockId, vectorNodeInfo, vectorNodeLockId }, (_, cellInfos: { levels: Uint8Array, globalIds: Uint32Array }) => {
+        return this.runEditTask('getCellInfoByVectorNode', { nodeInfo: this.nodeInfo, lockId: this._lockId, vectorNodeInfo, vectorNodeLockId }, (cellInfos: { levels: Uint8Array, globalIds: Uint32Array }) => {
             const { levels, globalIds } = cellInfos
             const cellNum = levels.length
             const storageIds: number[] = new Array(cellNum)
